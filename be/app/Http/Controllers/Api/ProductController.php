@@ -27,8 +27,8 @@ class ProductController extends Controller
         $cari = trim((string) $request->query('cari', ''));
         if ($cari !== '') {
             $query->where(function ($builder) use ($cari) {
-                $builder->where('product_name', 'like', "%{$cari}%")
-                    ->orWhere('category', 'like', "%{$cari}%");
+                $builder->whereLike('product_name', "%{$cari}%", caseSensitive: false)
+                    ->orWhereLike('category', "%{$cari}%", caseSensitive: false);
             });
         }
 

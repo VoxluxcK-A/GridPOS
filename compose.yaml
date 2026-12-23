@@ -1,0 +1,35 @@
+services:
+  php:
+    restart: unless-stopped
+    working_dir: /var/www/html
+    environment:
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: gridpos
+      DB_USERNAME: gridpos
+    depends_on:
+      db:
+        condition: service_healthy
+
+  nginx:
+    restart: unless-stopped
+    depends_on:
+      - php
+
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gridpos
+      POSTGRES_USER: gridpos
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gridpos -d gridpos"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

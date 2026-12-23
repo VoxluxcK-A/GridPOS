@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
@@ -17,8 +18,9 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         User::factory()->create([
-            'name'  => 'Kasir Warung',
-            'email' => 'kasir@gridpos.test',
+            'name'     => env('SEED_NAME', 'Kasir Warung'),
+            'email'    => env('SEED_EMAIL', 'kasir@gridpos.test'),
+            'password' => Hash::make(env('SEED_PASSWORD', 'password')),
         ]);
 
         $menu = [

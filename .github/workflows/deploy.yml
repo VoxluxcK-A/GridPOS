@@ -1,0 +1,141 @@
+name: CI-CD
+run-name: Deploy ${{ vars.STUDENT_ID }} (${{ github.actor }})
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: deploy-${{ vars.STUDENT_ID }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        target: [app, web]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nama image (huruf kecil semua)
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login ke GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build dan push image ${{ matrix.target }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: ${{ matrix.target }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.img.outputs.name }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+  test:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan .env backend
+        run: cp be/.env.example be/.env
+
+      - name: Build dan nyalakan php + database
+        run: docker compose -f compose.yaml -f compose.dev.yml up -d --build php db
+
+      - name: Install dependency backend
+        run: docker compose -f compose.yaml -f compose.dev.yml exec -T php composer install --no-interaction --prefer-dist
+
+      - name: Buat application key
+        run: docker compose -f compose.yaml -f compose.dev.yml exec -T php php artisan key:generate --force
+
+      - name: Jalankan test backend
+        run: docker compose -f compose.yaml -f compose.dev.yml exec -T php php artisan test
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: fe/package-lock.json
+
+      - name: Install dependency frontend
+        working-directory: fe
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: fe
+        run: npm run build
+
+      - name: Matikan container test
+        if: always()
+        run: docker compose -f compose.yaml -f compose.dev.yml down -v
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [build, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    env:
+      STUDENT_ID: ${{ vars.STUDENT_ID }}
+      SSH_HOST: ${{ vars.SSH_HOST }}
+      SSH_USER: ${{ vars.SSH_USER }}
+      APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+      CADDY_PORT: ${{ vars.CADDY_PORT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan kunci SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Buat deploy.env (isinya beda untuk tiap murid)
+        run: |
+          REPO=${GITHUB_REPOSITORY,,}
+          {
+            echo "COMPOSE_PROJECT_NAME=$STUDENT_ID"
+            echo "APP_IMAGE=ghcr.io/$REPO-app:$GITHUB_SHA"
+            echo "WEB_IMAGE=ghcr.io/$REPO-web:$GITHUB_SHA"
+            echo "APP_DOMAIN=$APP_DOMAIN"
+            echo "CADDY_PORT=$CADDY_PORT"
+          } > deploy.env
+          cat deploy.env
+
+      - name: Kirim file ke server
+        run: |
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" 'mkdir -p ~/app'
+          scp -i ~/.ssh/id_deploy compose.yaml compose.prod.yml deploy.env docker/caddy/Caddyfile "$SSH_USER@$SSH_HOST:~/app/"
+
+      - name: Jalankan di server
+        run: |
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" bash -s <<'REMOTE'
+          set -e
+          export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock
+          cd ~/app
+          DC="docker compose --env-file deploy.env -f compose.yaml -f compose.prod.yml"
+          $DC pull
+          $DC up -d --remove-orphans
+          $DC ps
+          docker image prune -af --filter until=72h
+          REMOTE

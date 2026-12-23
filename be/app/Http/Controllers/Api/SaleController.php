@@ -176,7 +176,7 @@ class SaleController extends Controller
 
     private function buatKodeStruk(): string
     {
-        $urut = Sale::query()->whereDate('created_at', today())->lockForUpdate()->count() + 1;
+        $urut = Sale::query()->whereDate('created_at', today())->lockForUpdate()->pluck('id')->count() + 1;
 
         return 'WG-'.now()->format('ymd').'-'.str_pad((string) $urut, 3, '0', STR_PAD_LEFT);
     }
@@ -191,9 +191,9 @@ class SaleController extends Controller
         $cari = trim((string) $request->query('cari', ''));
         if ($cari !== '') {
             $query->where(function ($builder) use ($cari) {
-                $builder->where('invoice_code', 'like', "%{$cari}%")
-                    ->orWhere('note', 'like', "%{$cari}%")
-                    ->orWhereHas('user', fn ($user) => $user->where('name', 'like', "%{$cari}%"));
+                $builder->whereLike('invoice_code', "%{$cari}%", caseSensitive: false)
+                    ->orWhereLike('note', "%{$cari}%", caseSensitive: false)
+                    ->orWhereHas('user', fn ($user) => $user->whereLike('name', "%{$cari}%", caseSensitive: false));
             });
         }
 
