@@ -1,0 +1,12 @@
+{
+    admin off
+    skip_install_trust
+    auto_https disable_redirects
+}
+
+https://{$APP_DOMAIN}:{$CADDY_PORT} {
+    tls internal
+    encode zstd gzip
+    reverse_proxy nginx:80
+    header -Server
+}

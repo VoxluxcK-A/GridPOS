@@ -1,5 +1,5 @@
 .DS_Store
 DEMO.md
-.env
-deploy.env
-Caddyfile
+/.env
+/deploy.env
+/Caddyfile
